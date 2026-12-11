@@ -22,7 +22,8 @@ To do, in order:
 - [x] `sacast list` shows `password` or `pin` when a receiver announces it asks one (TXT `pw`, `pin`, status flags 0x80 and 0x8). Read at school on 77 receivers: the 37 Apple TV HD (`AppleTV5,3`, port 7000) all ask a password, and the PINs come from PCs (HP, TPV) running a receiver app. The password given at the start of the year is probably the Apple TVs'
 - [x] `sacast tray`: icon in the notification area. The real Apple TVs come first, one submenu per building, with an apple icon; the receivers that imitate them (Android boxes, interactive panels, PCs, Macs) are in one "Other receivers" submenu. A real Apple TV is a model that starts with `AppleTV` and is not `AppleTV3,2`, the oldest one, which the imitations announce. Receivers seen are remembered for 3 weeks and pinged at each search (no cast yet)
 - [ ] `sacast info` on a real Apple TV HD at school (`Apple TV D02`): model, version, status flags; check that it asks the password. `COL-A14` is done (open, Android)
-- [ ] PIN pairing: SRP-6a with a PIN shown on the receiver, then an Ed25519 / X25519 verify step; keep the keys per receiver
+- [x] PIN pairing (HomeKit): `sacast pair` asks the receiver for a PIN (`/pair-pin-start`), runs SRP-6a with it (3072-bit group, SHA-512), then swaps Ed25519 keys under ChaCha20-Poly1305. The keys go in `~/.config/sacast/pairings.tsv`, readable by the user only; `sacast info` then runs the HomeKit pair-verify. Checked on the Samsung TV: paired once, then verified on a new connection
+- [ ] After a HomeKit pair-verify, encrypt the RTSP connection (ChaCha20-Poly1305, keys from HKDF with `Control-Salt`), then find the AirPlay 2 `SETUP` for mirroring and how its stream keys come from the pairing. Test on the Samsung TV
 - [ ] Access modes an Apple TV can be set to, by hand or by device management (AirPlay Security payload): first-time passcode, passcode each time, or a known password shared by all the devices (the school's case: the password is known, it stays out of the repo). Find how each one shows in `/info` or the mDNS record, and which step takes the password (hypothesis: the pairing step, in place of the PIN). Ask for it in the menu and with `--password`
 - [ ] "Same Wi-Fi network only" access: check that it does not block a wired PC
 - [ ] Check whether the keys from the verify step are enough to encrypt the streams, before any work on the legacy key exchange
@@ -33,7 +34,7 @@ To do, in order:
 - [ ] Clock sync, PTP: what AirPlay 2 receivers use (features bit 41), such as the Samsung TV below
 - [ ] Sound: AAC-ELD or ALAC over RTP
 - [ ] Reconnect after a loss; report reconnections and network drops to the menu
-- [ ] PIN entry in the menu and on the command line
+- [ ] PIN entry in the menu (`sacast pair` asks it on the command line)
 - [ ] Password, as at school: choose an Apple TV in the list, type its password once in a dialog, then never again for that Apple TV unless the password changes (ask again when it is refused). Keep one password per Apple TV id in `~/.config/sacast/`, readable by the user only; the desktop keyring (KWallet) could replace the file later
 - [ ] Test on a real receiver
 

@@ -17,6 +17,8 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Rtsp {
     stream: BufReader<TcpStream>,
     cseq: u32,
+    /// Ask for HomeKit pairing (`X-Apple-HKP: 3`), set by hap.rs.
+    pub homekit: bool,
 }
 
 /// An answer: its status code and body.
@@ -35,7 +37,7 @@ impl Rtsp {
             .or_else(|e| if e.kind() == std::io::ErrorKind::ConnectionRefused { TcpStream::connect_timeout(&below, TIMEOUT) } else { Err(e) })
             .with_context(|| format!("cannot reach {receiver}"))?;
         stream.set_read_timeout(Some(TIMEOUT))?;
-        Ok(Self { stream: BufReader::new(stream), cseq: 0 })
+        Ok(Self { stream: BufReader::new(stream), cseq: 0, homekit: false })
     }
 
     /// Send `method path` with `body` of type `content_type`, and read the answer.
@@ -46,6 +48,9 @@ impl Rtsp {
             "{method} {path} RTSP/1.0\r\nCSeq: {}\r\nX-Apple-ProtocolVersion: 1\r\nUser-Agent: sacast/{version}\r\n",
             self.cseq
         );
+        if self.homekit {
+            head.push_str("X-Apple-HKP: 3\r\n");
+        }
         if !body.is_empty() {
             head.push_str(&format!("Content-Type: {content_type}\r\nContent-Length: {}\r\n", body.len()));
         }
