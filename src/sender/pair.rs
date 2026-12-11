@@ -16,7 +16,7 @@ use x25519_dalek::{EphemeralSecret, PublicKey};
 
 use super::rtsp::Rtsp;
 
-type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
+pub type Aes128Ctr = ctr::Ctr128BE<aes::Aes128>;
 
 /// Pair on this connection. Returns the X25519 secret, which later steps hash into stream keys.
 pub fn pair(rtsp: &mut Rtsp) -> anyhow::Result<[u8; 32]> {
@@ -40,7 +40,7 @@ fn handshake(ours: &SigningKey, mut post: impl FnMut(&str, &[u8]) -> anyhow::Res
     let secret = ecdh.diffie_hellman(&PublicKey::from(x_theirs)).to_bytes();
 
     // One keystream: the receiver's signature takes its first 64 bytes, ours the next 64.
-    let mut cipher = Aes128Ctr::new(&derive("Pair-Verify-AES-Key", &secret).into(), &derive("Pair-Verify-AES-IV", &secret).into());
+    let mut cipher = Aes128Ctr::new(&derive(b"Pair-Verify-AES-Key", &secret).into(), &derive(b"Pair-Verify-AES-IV", &secret).into());
     let mut theirs: [u8; 64] = answer[32..].try_into()?;
     cipher.apply_keystream(&mut theirs);
     ed_theirs
@@ -52,8 +52,8 @@ fn handshake(ours: &SigningKey, mut post: impl FnMut(&str, &[u8]) -> anyhow::Res
     Ok(secret)
 }
 
-/// First 16 bytes of SHA-512(salt + secret).
-fn derive(salt: &str, secret: &[u8; 32]) -> [u8; 16] {
+/// First 16 bytes of SHA-512(salt + secret): the pair-verify keys, then the stream keys.
+pub fn derive(salt: &[u8], secret: &[u8]) -> [u8; 16] {
     Sha512::new().chain_update(salt).chain_update(secret).finalize()[..16].try_into().unwrap()
 }
 
@@ -76,7 +76,7 @@ mod tests {
                 let x_mine = PublicKey::from(&ecdh).to_bytes();
                 let x_sender: [u8; 32] = body[4..36].try_into().unwrap();
                 theirs_secret = ecdh.diffie_hellman(&PublicKey::from(x_sender)).to_bytes();
-                let mut cipher = Aes128Ctr::new(&derive("Pair-Verify-AES-Key", &theirs_secret).into(), &derive("Pair-Verify-AES-IV", &theirs_secret).into());
+                let mut cipher = Aes128Ctr::new(&derive(b"Pair-Verify-AES-Key", &theirs_secret).into(), &derive(b"Pair-Verify-AES-IV", &theirs_secret).into());
                 let mut sig = receiver.sign(&[x_mine, x_sender].concat()).to_bytes();
                 cipher.apply_keystream(&mut sig);
                 let ed_sender = VerifyingKey::from_bytes(&body[36..68].try_into().unwrap()).unwrap();

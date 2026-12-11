@@ -26,8 +26,8 @@ To do, in order:
 - [ ] "Same Wi-Fi network only" access: check that it does not block a wired PC
 - [ ] Check whether the keys from the verify step are enough to encrypt the streams, before any work on the legacy key exchange
 - [ ] Legacy key exchange (FairPlay), needed: `COL-A14` answers its first step. UxPlay is a receiver, so it only decrypts: it replays four canned 142-byte phase 1 answers, echoes 20 bytes of the 164-byte phase 2 message, and `playfair_decrypt` turns the 72-byte `ekey` into the AES key. A sender must build the phase 2 message and encrypt `ekey`, and no code here does that. UxPlay's `playfair` is GPL-3 and sacast is MIT: read it, do not copy it. Main risk: no public specification of the sender side
-- [ ] Session setup: `SETUP` with `ekey` and `eiv` (a binary plist), then `SETUP` with the `streams` (type 110 mirror with `streamConnectionID`, type 96 audio), then `RECORD`; see "What UxPlay shows"
-- [ ] Video: H.264 frames over TCP, AES-128-CTR, with the packet layout in "What UxPlay shows"
+- [x] Session setup for the video: `SETUP` with `ekey` and `eiv` (a binary plist), then `SETUP` with the type 110 mirror stream and its `streamConnectionID`, then `RECORD`, then `POST /feedback` every 2 s. The type 96 audio stream comes with the sound
+- [x] Video: H.264 frames over TCP, AES-128-CTR, with the packet layout in "What UxPlay shows". Checked on the patched UxPlay: it shows the PC's screen, 30 frames a second, for 40 s without a cut. No clock sync yet: UxPlay plays the frames as they come
 - [ ] Clock sync for audio and video
 - [ ] Sound: AAC-ELD or ALAC over RTP
 - [ ] Reconnect after a loss; report reconnections and network drops to the menu
@@ -39,13 +39,13 @@ To do, in order:
 
 Read from UxPlay's receiver code (December 2026), as a guide for the sender. UxPlay is GPL-3 and LGPL-2.1: ideas and layouts only, no code.
 
-Requests of a legacy mirroring session, on one connection: `GET /info`, `POST /pair-setup` (32 bytes, the sender's Ed25519 key; with a PIN, `/pair-pin-start` then `/pair-setup-pin` in three steps), `POST /pair-verify` twice (X25519 and Ed25519 keys, then a signature), `POST /fp-setup` twice, `SETUP` (`ekey`, `eiv`, timing), `SETUP` (`streams`), `RECORD`, then `POST /feedback` about every second, and `TEARDOWN`.
+Requests of a legacy mirroring session, on one connection: `GET /info`, `POST /pair-setup` (32 bytes, the sender's Ed25519 key; with a PIN, `/pair-pin-start` then `/pair-setup-pin` in three steps), `POST /pair-verify` twice (X25519 and Ed25519 keys, then a signature), `POST /fp-setup` twice, `SETUP` (`ekey`, `eiv`, timing), `SETUP` (`streams`), `RECORD`, then `POST /feedback` every 2 s (UxPlay complains after 8 s without, then drops the sender), and `TEARDOWN`.
 
 - Video key: `SHA512("AirPlayStreamKey" + streamConnectionID + key)`, `SHA512("AirPlayStreamIV" + streamConnectionID + key)`, first 16 bytes of each, with `streamConnectionID` written in decimal. `key` is the 16-byte key from the FairPlay step; after a pair-verify, both sides replace it with the first 16 bytes of `SHA512(key + X25519 secret)`. The keystream runs on across the packets; SPS/PPS packets are not encrypted and do not move it.
 - Each video packet on the mirror TCP port has a 128-byte header: payload size (4), type (1: 0 frame, 1 SPS/PPS, 2 heartbeat, 5 report), flags (1), option (2), timestamp (8), then zeros. The first frame must carry the timestamp of the SPS/PPS packet. NAL units are length-prefixed.
 - Audio: `ct` 2 is ALAC (352 samples a frame), 8 is AAC-ELD (480), at 44.1 kHz, in RTP over UDP with a control port for sync and resend requests.
 - The `SETUP` with `ekey` and `eiv` comes first: it creates the session state the `streams` step needs.
-- Not clear from the code, to check on a receiver: the endianness of the header fields, and the exact use of the X25519 secret.
+- Checked by casting to the patched UxPlay: the header fields are little-endian, and the key is hashed with the X25519 secret as above. To check on a real Apple TV.
 
 ## Menu
 
