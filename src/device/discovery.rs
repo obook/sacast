@@ -41,6 +41,14 @@ impl CastDevice {
         Self::from_txt(txt, instance, ip, info.get_port())
     }
 
+    /// A real Apple TV, from the model it announces. Receivers that are not one (Android boxes,
+    /// interactive panels, PCs) announce "AppleTV3,2", the oldest model, since it takes the
+    /// simplest protocol. At school, the 37 Apple TV HD ("AppleTV5,3") all ask a password.
+    // Limit: a real Apple TV 3 (also "AppleTV3,2") counts as another receiver.
+    pub fn is_apple_tv(&self) -> bool {
+        self.model.starts_with("AppleTV") && self.model != "AppleTV3,2"
+    }
+
     /// One line of the devices file: id, name, model, ip, port, password (0 or 1), pin (0 or 1),
     /// date of the last answer (Unix seconds), tab-separated.
     fn to_line(&self, seen: u64) -> String {
@@ -289,6 +297,16 @@ mod tests {
             let txt = |k: &str| (k == key).then(|| value.to_string());
             let device = CastDevice::from_txt(txt, None, Some(Ipv4Addr::LOCALHOST), 7000).unwrap();
             assert_eq!((device.password, device.pin), (password, pin), "{key}={value}");
+        }
+    }
+
+    #[test]
+    fn tells_real_apple_tvs_from_the_receivers_that_imitate_them() {
+        let model = |model: &str| CastDevice { id: String::new(), name: String::new(), model: model.into(), ip: Ipv4Addr::LOCALHOST, port: 7000, password: false, pin: false };
+        assert!(model("AppleTV5,3").is_apple_tv());
+        assert!(model("AppleTV14,1").is_apple_tv());
+        for other in ["AppleTV3,2", "Mac14,2", "AirPort10,115", "Receiver", ""] {
+            assert!(!model(other).is_apple_tv(), "{other}");
         }
     }
 

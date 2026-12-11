@@ -65,7 +65,7 @@ sacast                          # menu: receivers, presets and settings
 sacast list                     # receivers on the network, "password" or "pin" when one is asked
 sacast info --device "Room 104" # model, version, screen, password or PIN asked
 sacast cast --device "Room 104" # name or id from `sacast list`
-sacast tray                     # icon in the notification area, listing the Apple TVs
+sacast tray                     # notification area icon: the Apple TVs by building, then the other receivers
 ```
 
 ![The sacast menu during a cast (the sender is not written yet)](media/menu.png)

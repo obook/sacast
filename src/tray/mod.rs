@@ -43,6 +43,9 @@ pub struct View {
 const ICON_DEVICE: &[u8] = include_bytes!("../../media/menu/device.png");
 /// The same drawing in gray, for a receiver not answering.
 const ICON_DEVICE_SILENT: &[u8] = include_bytes!("../../media/menu/device-silent.png");
+/// The same two with an apple in the screen, for the real Apple TVs.
+const ICON_APPLETV: &[u8] = include_bytes!("../../media/menu/appletv.png");
+const ICON_APPLETV_SILENT: &[u8] = include_bytes!("../../media/menu/appletv-silent.png");
 const ICON_TERMINAL: &[u8] = include_bytes!("../../media/menu/terminal.png");
 const ICON_QUIT: &[u8] = include_bytes!("../../media/menu/quit.png");
 const ICON_RESCAN: &[u8] = include_bytes!("../../media/menu/rescan.png");
@@ -80,11 +83,44 @@ impl Tray {
         StandardItem {
             // The menu shows these in dark gray: there before, silent now.
             label: if answered { name } else { format!("{name} (not answering)") },
-            icon_data: if answered { ICON_DEVICE.to_vec() } else { ICON_DEVICE_SILENT.to_vec() },
+            icon_data: match (device.is_apple_tv(), answered) {
+                (true, true) => ICON_APPLETV,
+                (true, false) => ICON_APPLETV_SILENT,
+                (false, true) => ICON_DEVICE,
+                (false, false) => ICON_DEVICE_SILENT,
+            }
+            .to_vec(),
             activate: Box::new(move |t: &mut Self| t.send(Action::Choose(device.clone()))),
             ..Default::default()
         }
         .into()
+    }
+
+    /// `entries` as one submenu per place, then the receivers of the small places as they are.
+    fn grouped(&self, entries: Vec<&(CastDevice, bool)>, icon: &[u8]) -> Vec<MenuItem<Self>> {
+        let mut places: BTreeMap<String, Vec<&(CastDevice, bool)>> = BTreeMap::new();
+        for entry in entries {
+            places.entry(group_of(&entry.0.name)).or_default().push(entry);
+        }
+        // A place of fewer than MIN_GROUP receivers does not get a submenu.
+        let (mut places, small): (Vec<_>, Vec<_>) = places.into_iter().partition(|(_, members)| members.len() >= MIN_GROUP);
+        places.sort_by_key(|(name, members)| (std::cmp::Reverse(members.len()), name.clone()));
+        let mut items: Vec<MenuItem<Self>> = places
+            .into_iter()
+            .map(|(name, members)| {
+                SubMenu {
+                    label: format!("{} ({})", label(&name), members.len()),
+                    icon_data: icon.to_vec(),
+                    submenu: members.into_iter().map(|(device, answered)| self.device_item(device, *answered)).collect(),
+                    ..Default::default()
+                }
+                .into()
+            })
+            .collect();
+        let mut single: Vec<_> = small.into_iter().flat_map(|(_, members)| members).collect();
+        single.sort_by_key(|(device, _)| device.name.to_lowercase());
+        items.extend(single.into_iter().map(|(device, answered)| self.device_item(device, *answered)));
+        items
     }
 
     fn send(&self, action: Action) {
@@ -121,30 +157,16 @@ impl ksni::Tray for Tray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        // One submenu per group: 75 receivers do not fit in one menu.
-        let mut groups: BTreeMap<String, Vec<&(CastDevice, bool)>> = BTreeMap::new();
-        for entry in &self.view.devices {
-            groups.entry(group_of(&entry.0.name)).or_default().push(entry);
-        }
-        // A group of fewer than MIN_GROUP receivers goes with the others.
-        let (mut groups, small): (Vec<_>, Vec<_>) = groups.into_iter().partition(|(_, members)| members.len() >= MIN_GROUP);
-        groups.sort_by_key(|(name, members)| (std::cmp::Reverse(members.len()), name.clone()));
-        let others: Vec<_> = small.into_iter().flat_map(|(_, members)| members).collect();
+        // The real Apple TVs first, in submenus by place: 75 receivers do not fit in one menu.
+        // The others (Android boxes, panels, PCs, Macs) imitate them, and wait in one submenu.
+        let (apple, others): (Vec<_>, Vec<_>) = self.view.devices.iter().partition(|(device, _)| device.is_apple_tv());
+        let mut items = self.grouped(apple, ICON_APPLETV);
         if !others.is_empty() {
-            groups.push(("Others".into(), others));
+            items.push(
+                SubMenu { label: format!("Other receivers ({})", others.len()), icon_data: ICON_DEVICE_SILENT.to_vec(), submenu: self.grouped(others, ICON_DEVICE), ..Default::default() }
+                    .into(),
+            );
         }
-        let mut items: Vec<MenuItem<Self>> = groups
-            .into_iter()
-            .map(|(name, members)| {
-                SubMenu {
-                    label: format!("{} ({})", label(&name), members.len()),
-                    icon_data: ICON_DEVICE.to_vec(),
-                    submenu: members.into_iter().map(|(device, answered)| self.device_item(device, *answered)).collect(),
-                    ..Default::default()
-                }
-                .into()
-            })
-            .collect();
         if items.is_empty() {
             items.push(StandardItem { label: "Searching for Apple TVs...".into(), enabled: false, ..Default::default() }.into());
         }
@@ -159,7 +181,7 @@ impl ksni::Tray for Tray {
     }
 }
 
-/// Groups under this size go in "Others".
+/// A place with fewer receivers than this gets no submenu.
 const MIN_GROUP: usize = 3;
 
 /// The submenu of a receiver, from its name. At school the names carry the place: "Apple TV D02"
@@ -247,7 +269,7 @@ mod tests {
                     MenuItem::Standard(i) => out.push(format!("{indent}{}", i.label)),
                     MenuItem::SubMenu(s) => {
                         out.push(format!("{indent}{} >", s.label));
-                        flatten(s.submenu, "  ", out);
+                        flatten(s.submenu, &format!("{indent}  "), out);
                     }
                     _ => {}
                 }
@@ -258,8 +280,8 @@ mod tests {
         out
     }
 
-    fn device(name: &str, password: bool, pin: bool) -> CastDevice {
-        CastDevice { id: name.into(), name: name.into(), model: "AppleTV3,2".into(), ip: [10, 0, 0, 7].into(), port: 7000, password, pin }
+    fn device(name: &str, model: &str, password: bool, pin: bool) -> CastDevice {
+        CastDevice { id: name.into(), name: name.into(), model: model.into(), ip: [10, 0, 0, 7].into(), port: 7000, password, pin }
     }
 
     #[test]
@@ -279,26 +301,34 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_receivers_in_submenus() {
+    fn puts_the_real_apple_tvs_first_and_the_others_in_one_submenu() {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut tray = Tray::new(tx);
         assert_eq!(labels(&tray), ["Searching for Apple TVs...", "Search again", "Terminal menu", "Quit"]);
+        let hd = |name: &str| (device(name, "AppleTV5,3", true, false), true);
         tray.view.devices = vec![
-            (device("Apple TV D02", true, false), true),
-            (device("COL-A14", false, false), true),
-            (device("COL-A_15", false, false), true),
-            (device("COL-B21", false, true), true),
-            (device("LYC-F11", false, false), false),
+            hd("Apple TV D02"),
+            hd("Apple TV D03"),
+            hd("Apple TV D04"),
+            hd("APPLE TV PS1"),
+            (device("COL-A14", "AppleTV3,2", false, false), true),
+            (device("COL-A_15", "AppleTV3,2", false, false), true),
+            (device("COL-B21", "AppleTV3,2", false, true), true),
+            (device("LYC-F11", "AppleTV3,2", false, false), false),
         ];
         assert_eq!(
             labels(&tray),
             [
-                "COL (3) >",
-                "  COL-A14",
-                "  COL-A__15",
-                "  COL-B21 (PIN)",
-                "Others (2) >",
+                "Apple TV D (3) >",
                 "  Apple TV D02 (password)",
+                "  Apple TV D03 (password)",
+                "  Apple TV D04 (password)",
+                "APPLE TV PS1 (password)",
+                "Other receivers (4) >",
+                "  COL (3) >",
+                "    COL-A14",
+                "    COL-A__15",
+                "    COL-B21 (PIN)",
                 "  LYC-F11 (not answering)",
                 "Search again",
                 "Forget the receivers not answering...",
@@ -307,7 +337,10 @@ mod tests {
             ]
         );
         // All answering: nothing to forget.
-        tray.view.devices[4].1 = true;
+        tray.view.devices[7].1 = true;
         assert!(!labels(&tray).iter().any(|l| l.starts_with("Forget")));
+        // No Apple TV found yet: the others alone.
+        tray.view.devices.retain(|(d, _)| !d.is_apple_tv());
+        assert_eq!(labels(&tray)[0], "Other receivers (4) >");
     }
 }

@@ -16,22 +16,33 @@ Done:
 
 To do, in order:
 
-- [x] `sacast list` shows `password` or `pin` when a receiver announces it asks one (TXT `pw`, `pin`, status flags 0x80 and 0x8). At school both exist: some Apple TVs announce a password (`A22`, `D02`...), others a PIN (`A21`, `COL-*-PROF`). Which one is the password given at the start of the year is still to find
-- [x] `sacast tray`: icon in the notification area listing the Apple TVs (no cast yet)
-- [ ] `sacast info` on a free Apple TV at school: model, version, status flags; check that the PIN is the school password
+- [x] `sacast list` shows `password` or `pin` when a receiver announces it asks one (TXT `pw`, `pin`, status flags 0x80 and 0x8). Read at school on 77 receivers: the 37 Apple TV HD (`AppleTV5,3`, port 7000) all ask a password, and the PINs come from PCs (HP, TPV) running a receiver app. The password given at the start of the year is probably the Apple TVs'
+- [x] `sacast tray`: icon in the notification area. The real Apple TVs come first, one submenu per building, with an apple icon; the receivers that imitate them (Android boxes, interactive panels, PCs, Macs) are in one "Other receivers" submenu. A real Apple TV is a model that starts with `AppleTV` and is not `AppleTV3,2`, the oldest one, which the imitations announce. Receivers seen are remembered for 3 weeks and pinged at each search (no cast yet)
+- [ ] `sacast info` on a real Apple TV HD at school (`Apple TV D02`): model, version, status flags; check that it asks the password. `COL-A14` is done (open, Android)
 - [ ] PIN pairing: SRP-6a with a PIN shown on the receiver, then an Ed25519 / X25519 verify step; keep the keys per receiver
 - [ ] Access modes an Apple TV can be set to, by hand or by device management (AirPlay Security payload): first-time passcode, passcode each time, or a known password shared by all the devices (the school's case: the password is known, it stays out of the repo). Find how each one shows in `/info` or the mDNS record, and which step takes the password (hypothesis: the pairing step, in place of the PIN). Ask for it in the menu and with `--password`
 - [ ] "Same Wi-Fi network only" access: check that it does not block a wired PC
 - [ ] Check whether the keys from the verify step are enough to encrypt the streams, before any work on the legacy key exchange
-- [ ] Legacy key exchange (FairPlay), probably needed: `COL-A14` answers its first step. Main risk: no public specification, UxPlay's playfair is the reference
-- [ ] Session setup: control, timing and data ports
-- [ ] Video: H.264 frames, encrypted, over TCP
+- [ ] Legacy key exchange (FairPlay), needed: `COL-A14` answers its first step. UxPlay is a receiver, so it only decrypts: it replays four canned 142-byte phase 1 answers, echoes 20 bytes of the 164-byte phase 2 message, and `playfair_decrypt` turns the 72-byte `ekey` into the AES key. A sender must build the phase 2 message and encrypt `ekey`, and no code here does that. UxPlay's `playfair` is GPL-3 and sacast is MIT: read it, do not copy it. Main risk: no public specification of the sender side
+- [ ] Session setup: `SETUP` with `ekey` and `eiv` (a binary plist), then `SETUP` with the `streams` (type 110 mirror with `streamConnectionID`, type 96 audio), then `RECORD`; see "What UxPlay shows"
+- [ ] Video: H.264 frames over TCP, AES-128-CTR, with the packet layout in "What UxPlay shows"
 - [ ] Clock sync for audio and video
 - [ ] Sound: AAC-ELD or ALAC over RTP
 - [ ] Reconnect after a loss; report reconnections and network drops to the menu
 - [ ] PIN entry in the menu and on the command line
 - [ ] Password, as at school: choose an Apple TV in the list, type its password once in a dialog, then never again for that Apple TV unless the password changes (ask again when it is refused). Keep one password per Apple TV id in `~/.config/sacast/`, readable by the user only; the desktop keyring (KWallet) could replace the file later
 - [ ] Test on a real receiver
+
+## What UxPlay shows
+
+Read from UxPlay's receiver code (December 2026), as a guide for the sender. UxPlay is GPL-3 and LGPL-2.1: ideas and layouts only, no code.
+
+Requests of a legacy mirroring session, on one connection: `GET /info`, `POST /pair-setup` (32 bytes, the sender's Ed25519 key; with a PIN, `/pair-pin-start` then `/pair-setup-pin` in three steps), `POST /pair-verify` twice (X25519 and Ed25519 keys, then a signature), `POST /fp-setup` twice, `SETUP` (`ekey`, `eiv`, timing), `SETUP` (`streams`), `RECORD`, then `POST /feedback` about every second, and `TEARDOWN`.
+
+- Video key: `SHA512("AirPlayStreamKey" + streamConnectionID + key)`, `SHA512("AirPlayStreamIV" + streamConnectionID + key)`, first 16 bytes of each, where `key` comes from the FairPlay step (and, to check, hashed with the X25519 secret from pair-verify). The keystream runs on across the packets; SPS/PPS packets are not encrypted and do not move it.
+- Each video packet on the mirror TCP port has a 128-byte header: payload size (4), type (1: 0 frame, 1 SPS/PPS, 2 heartbeat, 5 report), flags (1), option (2), timestamp (8), then zeros. The first frame must carry the timestamp of the SPS/PPS packet. NAL units are length-prefixed.
+- Audio: `ct` 2 is ALAC (352 samples a frame), 8 is AAC-ELD (480), at 44.1 kHz, in RTP over UDP with a control port for sync and resend requests.
+- Not clear from the code, to check on a receiver: the order of the two `SETUP` steps, the endianness of the header fields, and the exact use of the X25519 secret.
 
 ## Menu
 
