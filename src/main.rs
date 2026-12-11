@@ -2,7 +2,8 @@
 //! sacast: cast the screen and sound of a Linux Wayland desktop to a screen mirroring receiver.
 //! This file sets up the log, reads the command line and runs the command:
 //!   capture/ (PC side), device/ (finding receivers), sender/ (the receiver protocol, a stub
-//!   for now), menu/ (terminal interface), session/ (how a cast runs).
+//!   for now), menu/ (terminal interface), tray/ (icon in the notification area), session/ (how a
+//!   cast runs).
 //!
 //! Author: O. Booklage
 //! Date: October 2026
@@ -14,6 +15,7 @@ mod device;
 mod menu;
 mod sender;
 mod session;
+mod tray;
 
 use std::io::{IsTerminal, Write};
 use std::time::Duration;
@@ -27,9 +29,9 @@ use tracing_subscriber::EnvFilter;
 /// Set while the menu runs: logs go to this file, opened once.
 static MENU_LOG: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
-/// Menu log, on the per-user tmpfs (private, cleared at logout).
-fn log_path() -> std::path::PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into).join("sacast.log")
+/// File `name` on the per-user tmpfs (private, cleared at logout): the logs of the menu and the tray.
+fn runtime_file(name: &str) -> std::path::PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, Into::into).join(name)
 }
 
 fn main() -> anyhow::Result<()> {
@@ -59,7 +61,7 @@ fn main() -> anyhow::Result<()> {
                 bail!("{}", device::discovery::NONE_FOUND);
             }
             for d in devices {
-                println!("{}\t{}:{}\t{}\t{}", d.name, d.ip, d.port, d.model, d.id);
+                println!("{}\t{}:{}\t{}\t{}\t{}", d.name, d.ip, d.port, d.model, d.id, if d.password { "password" } else if d.pin { "pin" } else { "-" });
             }
             Ok(())
         }
@@ -86,5 +88,6 @@ fn main() -> anyhow::Result<()> {
             let screen = capture::ScreenCast::open()?;
             session::cast_screen(&device, &settings, &screen, stop_flag()?, &Out::Term)
         }
+        Command::Tray => session::run_tray(),
     }
 }

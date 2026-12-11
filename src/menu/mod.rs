@@ -165,7 +165,7 @@ impl Menu {
     }
 
     /// Browse in a thread; devices show up as they answer.
-    fn scan(&mut self) {
+    pub fn scan(&mut self) {
         if self.scanning {
             return;
         }
@@ -175,7 +175,7 @@ impl Menu {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             // Stop early once the menu is gone (send fails).
-            let result = discovery::browse(Duration::from_secs(12), |d| tx.send(Found::Device(d)).is_err());
+            let result = discovery::browse(discovery::SCAN_TIMEOUT, |d| tx.send(Found::Device(d)).is_err());
             if let Err(e) = result {
                 tracing::warn!("discovery failed: {e:#}");
             }
@@ -190,31 +190,50 @@ impl Menu {
         list
     }
 
+    /// Take in what the browse and cast threads sent. A new screen picked for the running cast
+    /// gives the action that restarts it there.
+    pub fn poll(&mut self) -> Option<Action> {
+        while let Ok(found) = self.rx.try_recv() {
+            match found {
+                // Keyed by id: a device answers several times.
+                Found::Device(d) => drop(self.devices.insert(d.id.clone(), d)),
+                Found::Done => self.scanning = false,
+            }
+        }
+        while let Ok(status) = self.status_rx.try_recv() {
+            // A receiver gone from the list since: Enter recasts it by hand.
+            if let Status::ScreenPicked = status {
+                if let Some(device) = self.casting.as_ref().and_then(|id| self.devices.get(id)) {
+                    return Some(Action::Cast(device.clone()));
+                }
+                continue;
+            }
+            self.set_status(status);
+        }
+        if self.live.started.is_some() {
+            self.live.sample();
+        }
+        None
+    }
+
+    /// Devices as listed.
+    pub fn devices(&self) -> Vec<CastDevice> {
+        self.list().into_iter().cloned().collect()
+    }
+
+    /// Whether a search is under way.
+    pub fn scanning(&self) -> bool {
+        self.scanning
+    }
+
     /// Draw and handle keys until the user asks for something. `quit` is set by SIGTERM.
     pub fn next(&mut self, terminal: &mut DefaultTerminal, s: &mut Settings, quit: &AtomicBool) -> anyhow::Result<Action> {
         loop {
             if quit.load(Ordering::SeqCst) {
                 return Ok(Action::Quit);
             }
-            while let Ok(found) = self.rx.try_recv() {
-                match found {
-                    // Keyed by id: a device answers several times.
-                    Found::Device(d) => drop(self.devices.insert(d.id.clone(), d)),
-                    Found::Done => self.scanning = false,
-                }
-            }
-            while let Ok(status) = self.status_rx.try_recv() {
-                // A receiver gone from the list since: Enter recasts it by hand.
-                if let Status::ScreenPicked = status {
-                    if let Some(device) = self.casting.as_ref().and_then(|id| self.devices.get(id)) {
-                        return Ok(Action::Cast(device.clone()));
-                    }
-                    continue;
-                }
-                self.set_status(status);
-            }
-            if self.live.started.is_some() {
-                self.live.sample();
+            if let Some(action) = self.poll() {
+                return Ok(action);
             }
             terminal.draw(|f| self.draw(f, s))?;
             self.tick += 1;
