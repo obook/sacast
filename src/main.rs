@@ -70,6 +70,11 @@ fn main() -> anyhow::Result<()> {
             let mut rtsp = sender::rtsp::Rtsp::connect(std::net::SocketAddr::from((device.ip, device.port)))?;
             let (info, plist) = sender::info::fetch(&mut rtsp)?;
             println!("{info}");
+            // Shows which step an access code blocks, on a receiver that asks one.
+            match sender::pair::pair(&mut rtsp) {
+                Ok(_) => println!("pairing\tok"),
+                Err(e) => println!("pairing\t{e:#}"),
+            }
             if raw {
                 plist.to_writer_xml(std::io::stdout())?;
                 println!();
