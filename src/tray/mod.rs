@@ -10,7 +10,9 @@
 use std::process::Command;
 use std::sync::mpsc::Sender;
 
-use ksni::menu::StandardItem;
+use std::collections::BTreeMap;
+
+use ksni::menu::{StandardItem, SubMenu};
 use ksni::{MenuItem, ToolTip};
 
 use crate::device::CastDevice;
@@ -21,6 +23,9 @@ pub enum Action {
     Choose(CastDevice),
     /// Search the network again.
     Rescan,
+    /// Forget the receivers that did not answer: asked first, then confirmed.
+    Forget,
+    Forgotten,
     TerminalMenu,
     Quit,
 }
@@ -28,16 +33,20 @@ pub enum Action {
 /// What the tray shows, built by the loop from the menu state.
 #[derive(Clone, Default, PartialEq)]
 pub struct View {
-    pub devices: Vec<CastDevice>,
+    /// Receivers found, each with whether it answered since the last scan.
+    pub devices: Vec<(CastDevice, bool)>,
     pub status: String,
 }
 
 // Menu icons: PNG drawn from media/menu/*.svg (albert-go's line style), rendered at 32 px with
 // `inkscape x.svg -w 32 -h 32 -o x.png`.
 const ICON_DEVICE: &[u8] = include_bytes!("../../media/menu/device.png");
+/// The same drawing in gray, for a receiver not answering.
+const ICON_DEVICE_SILENT: &[u8] = include_bytes!("../../media/menu/device-silent.png");
 const ICON_TERMINAL: &[u8] = include_bytes!("../../media/menu/terminal.png");
 const ICON_QUIT: &[u8] = include_bytes!("../../media/menu/quit.png");
 const ICON_RESCAN: &[u8] = include_bytes!("../../media/menu/rescan.png");
+const ICON_FORGET: &[u8] = include_bytes!("../../media/menu/forget.png");
 
 pub struct Tray {
     pub view: View,
@@ -54,6 +63,25 @@ impl Tray {
             label: label.into(),
             icon_data: icon.to_vec(),
             activate: Box::new(move |t: &mut Self| t.send(action())),
+            ..Default::default()
+        }
+        .into()
+    }
+
+    /// One receiver: its name, what it asks, and gray when it did not answer.
+    fn device_item(&self, device: &CastDevice, answered: bool) -> MenuItem<Self> {
+        let device = device.clone();
+        let asks = match (device.password, device.pin) {
+            (true, _) => " (password)",
+            (_, true) => " (PIN)",
+            _ => "",
+        };
+        let name = format!("{}{asks}", label(&device.name));
+        StandardItem {
+            // The menu shows these in dark gray: there before, silent now.
+            label: if answered { name } else { format!("{name} (not answering)") },
+            icon_data: if answered { ICON_DEVICE.to_vec() } else { ICON_DEVICE_SILENT.to_vec() },
+            activate: Box::new(move |t: &mut Self| t.send(Action::Choose(device.clone()))),
             ..Default::default()
         }
         .into()
@@ -93,16 +121,25 @@ impl ksni::Tray for Tray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let mut items: Vec<MenuItem<Self>> = self
-            .view
-            .devices
-            .iter()
-            .map(|device| {
-                let device = device.clone();
-                StandardItem {
-                    label: format!("{}{}", label(&device.name), if device.code { " (code)" } else { "" }),
+        // One submenu per group: 75 receivers do not fit in one menu.
+        let mut groups: BTreeMap<String, Vec<&(CastDevice, bool)>> = BTreeMap::new();
+        for entry in &self.view.devices {
+            groups.entry(group_of(&entry.0.name)).or_default().push(entry);
+        }
+        // A group of fewer than MIN_GROUP receivers goes with the others.
+        let (mut groups, small): (Vec<_>, Vec<_>) = groups.into_iter().partition(|(_, members)| members.len() >= MIN_GROUP);
+        groups.sort_by_key(|(name, members)| (std::cmp::Reverse(members.len()), name.clone()));
+        let others: Vec<_> = small.into_iter().flat_map(|(_, members)| members).collect();
+        if !others.is_empty() {
+            groups.push(("Others".into(), others));
+        }
+        let mut items: Vec<MenuItem<Self>> = groups
+            .into_iter()
+            .map(|(name, members)| {
+                SubMenu {
+                    label: format!("{} ({})", label(&name), members.len()),
                     icon_data: ICON_DEVICE.to_vec(),
-                    activate: Box::new(move |t: &mut Self| t.send(Action::Choose(device.clone()))),
+                    submenu: members.into_iter().map(|(device, answered)| self.device_item(device, *answered)).collect(),
                     ..Default::default()
                 }
                 .into()
@@ -113,15 +150,54 @@ impl ksni::Tray for Tray {
         }
         items.push(MenuItem::Separator);
         items.push(self.item("Search again", ICON_RESCAN, || Action::Rescan));
+        if self.view.devices.iter().any(|(_, answered)| !answered) {
+            items.push(self.item("Forget the receivers not answering...", ICON_FORGET, || Action::Forget));
+        }
         items.push(self.item("Terminal menu", ICON_TERMINAL, || Action::TerminalMenu));
         items.push(self.item("Quit", ICON_QUIT, || Action::Quit));
         items
     }
 }
 
+/// Groups under this size go in "Others".
+const MIN_GROUP: usize = 3;
+
+/// The submenu of a receiver, from its name. At school the names carry the place: "Apple TV D02"
+/// is in building D, "COL-A11-PROF" and "PRIM-CE2F" start with the school. "Apple TV X" groups by the
+/// letter, the others by what comes before the first dash, space or digit.
+// Limit: made for this school's names; elsewhere most receivers end up in "Others".
+fn group_of(name: &str) -> String {
+    let lower = name.to_lowercase();
+    if let Some(rest) = lower.strip_prefix("apple tv") {
+        return match rest.trim().chars().next().filter(char::is_ascii_alphabetic) {
+            Some(letter) => format!("Apple TV {}", letter.to_ascii_uppercase()),
+            None => "Apple TV".into(),
+        };
+    }
+    let word = name.split(|c: char| c == '-' || c == ' ' || c.is_ascii_digit()).next().unwrap_or(name);
+    // "COL", "Lyc" and "LYC" are one school.
+    if word.len() <= 4 && word.is_ascii() {
+        word.to_uppercase()
+    } else {
+        word.to_string()
+    }
+}
+
 /// A menu label shows `text` as is: an underscore alone marks the access key.
 fn label(text: &str) -> String {
     text.replace('_', "__")
+}
+
+/// Ask to confirm forgetting `count` receivers. False when refused, or when kdialog is missing.
+pub fn confirm_forget(count: usize) -> bool {
+    let text = format!("Forget the {count} receiver(s) not answering?\nA receiver comes back once it answers again.");
+    match Command::new("kdialog").args(["--title", "sacast", "--warningyesno", &text]).status() {
+        Ok(status) => status.success(),
+        Err(e) => {
+            tracing::warn!("kdialog: {e}");
+            false
+        }
+    }
 }
 
 /// Show `text` as a desktop notification for a few seconds, without waiting for it.
@@ -163,33 +239,75 @@ mod tests {
     use super::*;
     use ksni::Tray as _;
 
+    /// The menu as text: a submenu's items follow it, indented.
     fn labels(tray: &Tray) -> Vec<String> {
-        tray.menu()
-            .into_iter()
-            .filter_map(|item| match item {
-                MenuItem::Standard(i) => Some(i.label),
-                _ => None,
-            })
-            .collect()
+        fn flatten(items: Vec<MenuItem<Tray>>, indent: &str, out: &mut Vec<String>) {
+            for item in items {
+                match item {
+                    MenuItem::Standard(i) => out.push(format!("{indent}{}", i.label)),
+                    MenuItem::SubMenu(s) => {
+                        out.push(format!("{indent}{} >", s.label));
+                        flatten(s.submenu, "  ", out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        flatten(tray.menu(), "", &mut out);
+        out
+    }
+
+    fn device(name: &str, password: bool, pin: bool) -> CastDevice {
+        CastDevice { id: name.into(), name: name.into(), model: "AppleTV3,2".into(), ip: [10, 0, 0, 7].into(), port: 7000, password, pin }
     }
 
     #[test]
-    fn lists_the_apple_tvs_and_what_they_ask() {
+    fn groups_receivers_by_place() {
+        assert_eq!(group_of("Apple TV D02"), "Apple TV D");
+        assert_eq!(group_of("APPLE TV G04"), "Apple TV G");
+        assert_eq!(group_of("Apple TV D04 (2)"), "Apple TV D");
+        assert_eq!(group_of("COL-A11-PROF"), "COL");
+        assert_eq!(group_of("Lyc-f12"), "LYC");
+        assert_eq!(group_of("LYC-F11 (2)"), "LYC");
+        assert_eq!(group_of("PRIM-CE2F"), "PRIM");
+        assert_eq!(group_of("EShare-2288"), "EShare");
+        assert_eq!(group_of("iiyamaShare2067"), "iiyamaShare");
+        assert_eq!(group_of("Maternelle"), "Maternelle");
+        assert_eq!(group_of("MacBook Air de Clara"), "MacBook");
+        assert_eq!(group_of("Apple TV"), "Apple TV");
+    }
+
+    #[test]
+    fn lists_the_receivers_in_submenus() {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut tray = Tray::new(tx);
         assert_eq!(labels(&tray), ["Searching for Apple TVs...", "Search again", "Terminal menu", "Quit"]);
-        let device = |name: &str, code| CastDevice {
-            id: name.into(),
-            name: name.into(),
-            model: "AppleTV3,2".into(),
-            ip: [10, 0, 0, 7].into(),
-            port: 7000,
-            code,
-        };
-        tray.view.devices = vec![device("COL_A22", true), device("LYC-F11", false)];
+        tray.view.devices = vec![
+            (device("Apple TV D02", true, false), true),
+            (device("COL-A14", false, false), true),
+            (device("COL-A_15", false, false), true),
+            (device("COL-B21", false, true), true),
+            (device("LYC-F11", false, false), false),
+        ];
         assert_eq!(
             labels(&tray),
-            ["COL__A22 (code)", "LYC-F11", "Search again", "Terminal menu", "Quit"]
+            [
+                "COL (3) >",
+                "  COL-A14",
+                "  COL-A__15",
+                "  COL-B21 (PIN)",
+                "Others (2) >",
+                "  Apple TV D02 (password)",
+                "  LYC-F11 (not answering)",
+                "Search again",
+                "Forget the receivers not answering...",
+                "Terminal menu",
+                "Quit"
+            ]
         );
+        // All answering: nothing to forget.
+        tray.view.devices[4].1 = true;
+        assert!(!labels(&tray).iter().any(|l| l.starts_with("Forget")));
     }
 }
