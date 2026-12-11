@@ -1,5 +1,5 @@
 //! sender/
-//! The receiver protocol, step by step (ROADMAP.md). Done: the receiver's info (info.rs).
+//! The receiver protocol, step by step (ROADMAP.md). Done: the receiver's info (info.rs), pairing without PIN (pair.rs).
 //! Until the stream is written, a cast logs that info, runs the capture and drops its frames,
 //! so the menu's stats (bitrate, lost frames, CPU) can be checked on the PC alone.
 //!
@@ -20,15 +20,21 @@ use crate::menu::{Settings, Status};
 use crate::session::Out;
 
 pub mod info;
+pub mod pair;
 pub mod rtsp;
 
 pub const NOT_WRITTEN: &str = "the receiver protocol is not written yet: frames are captured, then dropped";
 
 /// Capture `screen` until `stop`, as a real cast to `receiver` would.
 pub fn cast(receiver: SocketAddr, name: &str, s: &Settings, screen: &ScreenCast, stop: &AtomicBool, out: &Out) -> anyhow::Result<()> {
-    match rtsp::Rtsp::connect(receiver).and_then(|mut rtsp| info::fetch(&mut rtsp)) {
-        Ok((info, _)) => tracing::info!(%receiver, ?info, access = ?info.access(), "receiver info"),
-        Err(e) => tracing::warn!(%receiver, "no receiver info: {e:#}"),
+    let handshake = rtsp::Rtsp::connect(receiver).and_then(|mut rtsp| {
+        let (info, _) = info::fetch(&mut rtsp)?;
+        tracing::info!(%receiver, ?info, access = ?info.access(), "receiver info");
+        pair::pair(&mut rtsp)
+    });
+    match handshake {
+        Ok(_) => tracing::info!(%receiver, "paired"),
+        Err(e) => tracing::warn!(%receiver, "no pairing: {e:#}"),
     }
     tracing::warn!(%receiver, name, NOT_WRITTEN);
     out.say(&format!("{name}: {NOT_WRITTEN}"));

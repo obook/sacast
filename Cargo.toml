@@ -11,10 +11,13 @@ description = "Cast your Linux desktop to a screen mirroring receiver"
 repository = "https://github.com/obook/sacast"
 
 [dependencies]
+aes = "0.8"
 anyhow = "1.0.104"
 ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "screencast"] }
 clap = { version = "4.6.7", features = ["derive"] }
+ctr = "0.9"
 ctrlc = { version = "3.5.2", features = ["termination"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
 gstreamer = "0.25.4"
 # The icon in the desktop's notification area (src/tray/); zbus is already pulled by ashpd.
 ksni = { version = "0.3.7", features = ["blocking"] }
@@ -23,10 +26,13 @@ ksni = { version = "0.3.7", features = ["blocking"] }
 libc = "0.2.190"
 mdns-sd = "0.21.5"
 plist = "1.10.3"
+rand_core = { version = "0.6", features = ["getrandom"] }
 ratatui = "0.30.2"
+sha2 = "0.10"
 tokio = { version = "1.54.0", features = ["rt", "net", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+x25519-dalek = "2"
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -13,6 +13,7 @@ Done:
 - [x] Read the receiver's info (`GET /info`): `sacast info`, and logged at each cast. Checked on UxPlay
 - [x] When a receiver announces several addresses, pick the one on the PC's network (UxPlay also announced the Docker bridge address)
 - [x] Probe of `COL-A14`, an open Android receiver that announces `AppleTV3,2` (`rmodel` says `AndroidTV3,2`, MAC all zeros): `OPTIONS` gets an HTTP/1.1 `200` with no method list, and the first FairPlay request (`POST /fp-setup`, 16 bytes) gets a valid 142-byte `FPLY` reply, with no pairing before. It speaks FairPlay
+- [x] Pairing without PIN: `/pair-setup` swaps Ed25519 keys, `/pair-verify` agrees an X25519 secret and checks both signatures. Checked on UxPlay, which verifies ours. `sacast info` tries it and prints `pairing ok` or the step that failed: at school, it shows which step a password blocks
 
 To do, in order:
 

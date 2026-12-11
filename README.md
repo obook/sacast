@@ -63,7 +63,7 @@ The binary is `target/release/sacast`. `packaging/build-deb.sh neon` or
 ```sh
 sacast                          # menu: receivers, presets and settings
 sacast list                     # receivers on the network, "password" or "pin" when one is asked
-sacast info --device "Room 104" # model, version, screen, password or PIN asked
+sacast info --device "Room 104" # model, version, screen, access, pairing
 sacast cast --device "Room 104" # name or id from `sacast list`
 sacast tray                     # notification area icon: the Apple TVs by building, then the other receivers
 ```
