@@ -12,6 +12,7 @@ Done:
 - [x] Local test receiver: UxPlay (`uxplay -n Test -p`), open access
 - [x] Read the receiver's info (`GET /info`): `sacast info`, and logged at each cast. Checked on UxPlay
 - [x] When a receiver announces several addresses, pick the one on the PC's network (UxPlay also announced the Docker bridge address)
+- [x] Probe of `COL-A14`, an open Android receiver that announces `AppleTV3,2` (`rmodel` says `AndroidTV3,2`, MAC all zeros): `OPTIONS` gets an HTTP/1.1 `200` with no method list, and the first FairPlay request (`POST /fp-setup`, 16 bytes) gets a valid 142-byte `FPLY` reply, with no pairing before. It speaks FairPlay
 
 To do, in order:
 
@@ -22,7 +23,7 @@ To do, in order:
 - [ ] Access modes an Apple TV can be set to, by hand or by device management (AirPlay Security payload): first-time passcode, passcode each time, or a known password shared by all the devices (the school's case: the password is known, it stays out of the repo). Find how each one shows in `/info` or the mDNS record, and which step takes the password (hypothesis: the pairing step, in place of the PIN). Ask for it in the menu and with `--password`
 - [ ] "Same Wi-Fi network only" access: check that it does not block a wired PC
 - [ ] Check whether the keys from the verify step are enough to encrypt the streams, before any work on the legacy key exchange
-- [ ] Legacy key exchange, only if the check above fails. Main risk: no public specification
+- [ ] Legacy key exchange (FairPlay), probably needed: `COL-A14` answers its first step. Main risk: no public specification, UxPlay's playfair is the reference
 - [ ] Session setup: control, timing and data ports
 - [ ] Video: H.264 frames, encrypted, over TCP
 - [ ] Clock sync for audio and video
