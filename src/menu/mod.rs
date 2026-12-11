@@ -14,7 +14,7 @@ mod settings;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
@@ -31,6 +31,8 @@ use settings::{change, AUDIO_DELAY_ROW, ROWS};
 
 enum Found {
     Device(CastDevice),
+    /// A remembered device answered a ping: there, though its mDNS answer may not come through.
+    Alive(String),
     Done,
 }
 
@@ -68,6 +70,8 @@ pub type ByteCounter = Box<dyn Fn() -> u64 + Send>;
 
 pub struct Menu {
     devices: BTreeMap<String, CastDevice>,
+    /// Ids that answered since the last scan; the others come from the devices file only.
+    answered: HashSet<String>,
     device: ListState,
     row: ListState,
     on_settings: bool,
@@ -96,6 +100,7 @@ impl Menu {
         let (status_tx, status_rx) = mpsc::channel();
         Self {
             devices: BTreeMap::new(),
+            answered: HashSet::new(),
             device: ListState::default().with_selected(Some(0)),
             row: ListState::default().with_selected(Some(0)),
             on_settings: false,
@@ -170,10 +175,16 @@ impl Menu {
             return;
         }
         self.scanning = true;
-        // Devices gone since the last scan (unplugged, new address) must not stay listed.
-        self.devices.clear();
+        // Devices gone since the last scan (unplugged, new address) must not stay listed, except
+        // the remembered ones: a busy network may hide devices that are there.
+        self.devices = discovery::remembered().into_iter().map(|d| (d.id.clone(), d)).collect();
+        self.answered.clear();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
+            // A school Wi-Fi drops most mDNS multicast but lets a ping through.
+            if discovery::ping_all(&discovery::remembered()).into_iter().any(|id| tx.send(Found::Alive(id)).is_err()) {
+                return;
+            }
             // Stop early once the menu is gone (send fails).
             let result = discovery::browse(discovery::SCAN_TIMEOUT, |d| tx.send(Found::Device(d)).is_err());
             if let Err(e) = result {
@@ -196,7 +207,17 @@ impl Menu {
         while let Ok(found) = self.rx.try_recv() {
             match found {
                 // Keyed by id: a device answers several times.
-                Found::Device(d) => drop(self.devices.insert(d.id.clone(), d)),
+                Found::Device(d) => {
+                    self.answered.insert(d.id.clone());
+                    discovery::seen(&d);
+                    self.devices.insert(d.id.clone(), d);
+                }
+                Found::Alive(id) => {
+                    if let Some(d) = self.devices.get(&id) {
+                        discovery::seen(d);
+                    }
+                    self.answered.insert(id);
+                }
                 Found::Done => self.scanning = false,
             }
         }
@@ -216,9 +237,17 @@ impl Menu {
         None
     }
 
-    /// Devices as listed.
-    pub fn devices(&self) -> Vec<CastDevice> {
-        self.list().into_iter().cloned().collect()
+    /// Devices as listed, each with whether it answered since the last scan.
+    pub fn devices(&self) -> Vec<(CastDevice, bool)> {
+        self.list().into_iter().map(|d| (d.clone(), self.answered.contains(&d.id))).collect()
+    }
+
+    /// Forget the listed devices that did not answer since the last scan, in the list and in
+    /// the devices file. They come back on their next answer.
+    pub fn forget_silent(&mut self) {
+        let silent: Vec<String> = self.devices.keys().filter(|id| !self.answered.contains(*id)).cloned().collect();
+        self.devices.retain(|id, _| !silent.contains(id));
+        discovery::forget(&silent);
     }
 
     /// Whether a search is under way.

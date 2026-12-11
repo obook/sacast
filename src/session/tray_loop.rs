@@ -36,7 +36,7 @@ pub fn run_tray() -> anyhow::Result<()> {
     }
     let (tx, actions) = mpsc::channel();
     // Started with the session, the tray may come before the desktop's panel: it waits for it.
-    let icon = tray::Tray::new(tx).assume_sni_available(true).spawn().context("no notification area")?;
+    let icon = tray::Tray::new(tx.clone()).assume_sni_available(true).spawn().context("no notification area")?;
     let mut menu = menu::Menu::new();
     let mut shown = None;
     'run: while !quit.load(Ordering::SeqCst) {
@@ -48,9 +48,23 @@ pub fn run_tray() -> anyhow::Result<()> {
                     device.name,
                     device.model,
                     device.ip,
-                    if device.code { "Asks a code" } else { "Asks nothing" }
+                    match (device.password, device.pin) {
+                        (true, _) => "Asks a password",
+                        (_, true) => "Asks a PIN",
+                        _ => "Asks nothing",
+                    }
                 )),
                 Action::Rescan => menu.scan(),
+                Action::Forget => {
+                    let (count, tx) = (menu.devices().iter().filter(|(_, answered)| !answered).count(), tx.clone());
+                    // In a thread: the icon keeps answering while the box is open.
+                    std::thread::spawn(move || {
+                        if tray::confirm_forget(count) {
+                            let _ = tx.send(Action::Forgotten);
+                        }
+                    });
+                }
+                Action::Forgotten => menu.forget_silent(),
                 Action::TerminalMenu => terminal_menu(),
                 Action::Quit => break 'run,
             }

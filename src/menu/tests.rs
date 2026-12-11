@@ -45,7 +45,7 @@ fn alerts_follow_thresholds() {
 }
 
 fn device(id: &str, name: &str) -> CastDevice {
-    CastDevice { id: id.into(), name: name.into(), model: "Apple TV 4K".into(), ip: std::net::Ipv4Addr::LOCALHOST, port: 7000, code: false }
+    CastDevice { id: id.into(), name: name.into(), model: "Apple TV 4K".into(), ip: std::net::Ipv4Addr::LOCALHOST, port: 7000, password: false, pin: false }
 }
 
 fn settings(bitrate: u32) -> Settings {

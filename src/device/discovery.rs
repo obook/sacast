@@ -27,10 +27,10 @@ pub struct CastDevice {
     pub model: String,
     pub ip: Ipv4Addr,
     pub port: u16,
-    /// The announcement says a PIN or a password is asked (TXT `pw` or `pin`, or the status flags
-    /// PINRequired and PasswordRequired). At school, the password given at the start of the year
-    /// is probably this PIN: one label until `sacast info` tells them apart.
-    pub code: bool,
+    /// The announcement says a password is asked (TXT `pw`, or the PasswordRequired status flag).
+    pub password: bool,
+    /// The announcement says a PIN is asked (TXT `pin`, or the PINRequired status flag).
+    pub pin: bool,
 }
 
 impl CastDevice {
@@ -39,6 +39,21 @@ impl CastDevice {
         let instance = info.get_fullname().strip_suffix(SERVICE_TYPE).map(|n| n.trim_end_matches('.'));
         let ip = pick_address(info.get_addresses_v4().into_iter().collect(), local_address());
         Self::from_txt(txt, instance, ip, info.get_port())
+    }
+
+    /// One line of the devices file: id, name, model, ip, port, password (0 or 1), pin (0 or 1),
+    /// date of the last answer (Unix seconds), tab-separated.
+    fn to_line(&self, seen: u64) -> String {
+        let clean = |text: &str| text.replace(['\t', '\n'], " ");
+        let (id, name, model) = (clean(&self.id), clean(&self.name), clean(&self.model));
+        format!("{id}\t{name}\t{model}\t{}\t{}\t{}\t{}\t{seen}", self.ip, self.port, u8::from(self.password), u8::from(self.pin))
+    }
+
+    fn from_line(line: &str) -> Option<(Self, u64)> {
+        let [id, name, model, ip, port, password, pin, seen]: [&str; 8] = line.split('\t').collect::<Vec<_>>().try_into().ok()?;
+        let (ip, port) = (ip.parse().ok()?, port.parse().ok()?);
+        let device = Self { id: id.into(), name: name.into(), model: model.into(), ip, port, password: password == "1", pin: pin == "1" };
+        Some((device, seen.parse().ok()?))
     }
 
     /// Receiver from its TXT record, its instance name, its address (A record) and its SRV port.
@@ -51,9 +66,103 @@ impl CastDevice {
         let yes = |key: &str| txt(key).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         // Status flags, a hex number like "0x4c": bit 3 is PINRequired, bit 7 PasswordRequired.
         let flags = txt("flags").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
-        let code = yes("pw") || yes("pin") || flags & (0x8 | 0x80) != 0;
-        Some(Self { id, name, model, ip, port, code })
+        // Status flags, bit 3 is PINRequired, bit 7 PasswordRequired.
+        let (password, pin) = (yes("pw") || flags & 0x80 != 0, yes("pin") || flags & 0x8 != 0);
+        Some(Self { id, name, model, ip, port, password, pin })
     }
+}
+
+/// A device silent this long is forgotten: removed, or on a network not visited lately.
+const FORGET_AFTER: u64 = 21 * 24 * 3600;
+/// A date moves at most once a day, so answers every few seconds do not rewrite the file.
+const DATE_STEP: u64 = 24 * 3600;
+
+/// Remembered devices by id, with the date of their last answer.
+type Memory = BTreeMap<String, (CastDevice, u64)>;
+
+/// Devices seen before, kept because a busy network (a school at 10 am) may not let their
+/// answers through: ~/.local/state/sacast/devices.tsv.
+fn devices_file() -> std::path::PathBuf {
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state")));
+    state.unwrap_or_else(std::env::temp_dir).join("sacast/devices.tsv")
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The file's devices, minus those silent for `FORGET_AFTER`.
+fn parse(text: &str, now: u64) -> Memory {
+    text.lines()
+        .filter_map(CastDevice::from_line)
+        .filter(|(_, seen)| now.saturating_sub(*seen) < FORGET_AFTER)
+        .map(|(d, seen)| (d.id.clone(), (d, seen)))
+        .collect()
+}
+
+fn load(now: u64) -> Memory {
+    parse(&std::fs::read_to_string(devices_file()).unwrap_or_default(), now)
+}
+
+/// Devices seen on earlier runs; none when the file is missing or unreadable.
+pub fn remembered() -> Vec<CastDevice> {
+    load(now()).into_values().map(|(d, _)| d).collect()
+}
+
+/// Date `device`'s answer in `memory`. True when its line changed: new device, new address
+/// or name, or a date a day old.
+fn update(memory: &mut Memory, device: &CastDevice, now: u64) -> bool {
+    let fresh = |(old, seen): &(CastDevice, u64)| old.to_line(*seen) == device.to_line(*seen) && now.saturating_sub(*seen) < DATE_STEP;
+    if memory.get(&device.id).is_some_and(fresh) {
+        return false;
+    }
+    memory.insert(device.id.clone(), (device.clone(), now));
+    true
+}
+
+/// `device` answered (mDNS or ping): remember it, and drop the devices silent for 3 weeks.
+/// A failure only costs the memory, so it is logged and skipped.
+pub fn seen(device: &CastDevice) {
+    let now = now();
+    let mut memory = load(now);
+    if update(&mut memory, device, now) {
+        save(&memory);
+    }
+}
+
+/// Drop `ids` from the devices file: the user asked to forget them. They come back on their
+/// next answer.
+pub fn forget(ids: &[String]) {
+    let mut memory = load(now());
+    memory.retain(|id, _| !ids.contains(id));
+    save(&memory);
+}
+
+fn save(memory: &Memory) {
+    let path = devices_file();
+    let text: String = memory.values().map(|(d, seen)| d.to_line(*seen) + "\n").collect();
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, text));
+    if let Err(e) = written {
+        tracing::warn!(path = %path.display(), "cannot remember the devices: {e}");
+    }
+}
+
+/// Ids of the `devices` that answer one ping within 3 s, all pinged at once. 3 s: a loaded
+/// school Wi-Fi answers late, not never. A school Wi-Fi drops most mDNS multicast but lets a
+/// ping through.
+// Limit: runs the system ping (iputils, in every Ubuntu); none answer if it is missing.
+pub fn ping_all(devices: &[CastDevice]) -> Vec<String> {
+    use std::process::{Command, Stdio};
+    let children: Vec<_> = devices
+        .iter()
+        .filter_map(|d| {
+            let child = Command::new("ping").args(["-c1", "-W3", &d.ip.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+            child.ok().map(|c| (&d.id, c))
+        })
+        .collect();
+    children.into_iter().filter_map(|(id, mut c)| c.wait().ok().filter(|s| s.success()).map(|_| id.clone())).collect()
 }
 
 /// The PC's address on its network: the one a packet to the Internet would leave from.
@@ -153,7 +262,8 @@ mod tests {
             model: "Receiver".into(),
             ip: Ipv4Addr::LOCALHOST,
             port: 7000,
-            code: false,
+            password: false,
+            pin: false,
         };
         assert!(is_named(&device, "télé salle 12"));
         assert!(is_named(&device, "AA:BB:CC:DD:EE:FF"));
@@ -170,16 +280,48 @@ mod tests {
         let bare = CastDevice::from_txt(|_| None, None, Some(Ipv4Addr::new(10, 0, 0, 8)), 7000).unwrap();
         assert_eq!((bare.name.as_str(), bare.id.as_str(), bare.model.as_str()), ("10.0.0.8", "10.0.0.8:7000", "Receiver"));
         assert!(CastDevice::from_txt(|_| None, None, None, 7000).is_none());
-        assert!(!device.code && !bare.code);
-        // 0xc and 0x4c are what the school's Apple TVs announce.
-        let cases = [("pw", "true", true), ("pw", "false", false), ("pin", "1", true), ("flags", "0x4", false)]
+        assert!(!device.password && !device.pin && !bare.password && !bare.pin);
+        // (key, value, password asked, PIN asked); 0xc and 0x4c are what some of the school's Apple TVs announce.
+        let cases = [("pw", "true", true, false), ("pw", "false", false, false), ("pin", "1", false, true), ("flags", "0x4", false, false)]
             .into_iter()
-            .chain([("flags", "0xc", true), ("flags", "0x4c", true), ("flags", "0x84", true), ("flags", "zz", false)]);
-        for (key, value, code) in cases {
+            .chain([("flags", "0xc", false, true), ("flags", "0x4c", false, true), ("flags", "0x84", true, false), ("flags", "zz", false, false)]);
+        for (key, value, password, pin) in cases {
             let txt = |k: &str| (k == key).then(|| value.to_string());
             let device = CastDevice::from_txt(txt, None, Some(Ipv4Addr::LOCALHOST), 7000).unwrap();
-            assert_eq!(device.code, code, "{key}={value}");
+            assert_eq!((device.password, device.pin), (password, pin), "{key}={value}");
         }
+    }
+
+    #[test]
+    fn forgets_devices_silent_for_three_weeks() {
+        const DAY: u64 = 24 * 3600;
+        let now = 1_800_000_000;
+        let device = CastDevice { id: "AA:BB".into(), name: "TÉLÉ Salle 12".into(), model: "AppleTV3,2".into(), ip: Ipv4Addr::new(10, 0, 0, 7), port: 7000, password: false, pin: true };
+        let line = device.to_line(now - 20 * DAY);
+        let old = CastDevice { id: "old".into(), ..device.clone() }.to_line(now - 21 * DAY);
+        let memory = parse(&[line.as_str(), &old, "AA:CC\tbroken"].join("\n"), now);
+        assert_eq!(memory.keys().collect::<Vec<_>>(), ["AA:BB"]);
+        assert_eq!(memory["AA:BB"], (device, now - 20 * DAY));
+    }
+
+    #[test]
+    fn rewrites_a_date_once_a_day_and_any_change_at_once() {
+        let now = 1_800_000_000;
+        let device = CastDevice { id: "AA:BB".into(), name: "Salon".into(), model: "AppleTV3,2".into(), ip: Ipv4Addr::new(10, 0, 0, 7), port: 7000, password: false, pin: false };
+        let mut memory = Memory::new();
+        assert!(update(&mut memory, &device, now));
+        assert!(!update(&mut memory, &device, now + 3600));
+        let moved = CastDevice { ip: Ipv4Addr::new(10, 0, 0, 9), ..device.clone() };
+        assert!(update(&mut memory, &moved, now + 3600));
+        assert!(update(&mut memory, &moved, now + 3600 + 24 * 3600));
+    }
+
+    #[test]
+    fn ping_finds_only_hosts_that_answer() {
+        let at = |id: &str, ip| CastDevice { id: id.into(), name: String::new(), model: String::new(), ip, port: 7000, password: false, pin: false };
+        // 192.0.2.1: TEST-NET-1, never routed.
+        let devices = [at("here", Ipv4Addr::LOCALHOST), at("nowhere", Ipv4Addr::new(192, 0, 2, 1))];
+        assert_eq!(ping_all(&devices), vec!["here".to_string()]);
     }
 
     #[test]
