@@ -15,14 +15,22 @@ use mdns_sd::{RecvTimeoutError, ResolvedService, ServiceDaemon, ServiceEvent};
 /// Receivers that take video. Audio-only receivers use another type, not browsed.
 const SERVICE_TYPE: &str = "_airplay._tcp.local.";
 
+// mdns-sd asks at 0, 1, 3 and 7 s; the school network answers late: 12 s found 12 receivers,
+// 20 s about 20, 30 s all 25.
+pub const SCAN_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// A receiver, reached on its control port `port`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CastDevice {
     pub id: String,
     pub name: String,
     pub model: String,
     pub ip: Ipv4Addr,
     pub port: u16,
+    /// The announcement says a password is asked (TXT `pw`, or the PasswordRequired status flag).
+    pub password: bool,
+    /// The announcement says a PIN is asked (TXT `pin`, or the PINRequired status flag).
+    pub pin: bool,
 }
 
 impl CastDevice {
@@ -40,7 +48,11 @@ impl CastDevice {
         // deviceid is the receiver's MAC address: stable across address changes.
         let id = txt("deviceid").unwrap_or_else(|| format!("{ip}:{port}"));
         let model = txt("model").unwrap_or_else(|| "Receiver".into());
-        Some(Self { id, name, model, ip, port })
+        let yes = |key: &str| txt(key).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        // Status flags, a hex number like "0x4c": bit 3 is PINRequired, bit 7 PasswordRequired.
+        let flags = txt("flags").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+        let (password, pin) = (yes("pw") || flags & 0x80 != 0, yes("pin") || flags & 0x8 != 0);
+        Some(Self { id, name, model, ip, port, password, pin })
     }
 }
 
@@ -141,6 +153,8 @@ mod tests {
             model: "Receiver".into(),
             ip: Ipv4Addr::LOCALHOST,
             port: 7000,
+            password: false,
+            pin: false,
         };
         assert!(is_named(&device, "télé salle 12"));
         assert!(is_named(&device, "AA:BB:CC:DD:EE:FF"));
@@ -157,6 +171,16 @@ mod tests {
         let bare = CastDevice::from_txt(|_| None, None, Some(Ipv4Addr::new(10, 0, 0, 8)), 7000).unwrap();
         assert_eq!((bare.name.as_str(), bare.id.as_str(), bare.model.as_str()), ("10.0.0.8", "10.0.0.8:7000", "Receiver"));
         assert!(CastDevice::from_txt(|_| None, None, None, 7000).is_none());
+        assert!(!device.password && !device.pin && !bare.password && !bare.pin);
+        // (key, value, password asked, PIN asked); 0xc and 0x4c are what the school's Apple TVs announce.
+        let cases = [("pw", "true", true, false), ("pw", "false", false, false), ("pin", "1", false, true), ("flags", "0x4", false, false)]
+            .into_iter()
+            .chain([("flags", "0xc", false, true), ("flags", "0x4c", false, true), ("flags", "0x84", true, false), ("flags", "zz", false, false)]);
+        for (key, value, password, pin) in cases {
+            let txt = |k: &str| (k == key).then(|| value.to_string());
+            let device = CastDevice::from_txt(txt, None, Some(Ipv4Addr::LOCALHOST), 7000).unwrap();
+            assert_eq!((device.password, device.pin), (password, pin), "{key}={value}");
+        }
     }
 
     #[test]

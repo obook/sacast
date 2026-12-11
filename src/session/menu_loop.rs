@@ -21,7 +21,7 @@ pub fn run_menu(mut settings: menu::Settings) -> anyhow::Result<()> {
     // Ctrl+C is a key in the menu; the flag still catches SIGTERM.
     let quit = stop_flag()?;
     // A fresh log for each run, open before the portal so its answer is logged too.
-    if let Ok(file) = std::fs::File::create(crate::log_path()) {
+    if let Ok(file) = std::fs::File::create(crate::runtime_file("sacast.log")) {
         let _ = crate::MENU_LOG.set(file);
     }
     // The screen first, before the menu takes the terminal.
@@ -35,7 +35,7 @@ pub fn run_menu(mut settings: menu::Settings) -> anyhow::Result<()> {
     // Not restore(): its eprintln! panics when the terminal was closed.
     let _ = ratatui::try_restore();
     run.unwrap_or_else(|panic| {
-        let _ = writeln!(std::io::stderr(), "sacast stopped on an internal error: see {}", crate::log_path().display());
+        let _ = writeln!(std::io::stderr(), "sacast stopped on an internal error: see {}", crate::runtime_file("sacast.log").display());
         std::panic::resume_unwind(panic)
     })
 }

@@ -15,7 +15,9 @@ Done:
 
 To do, in order:
 
-- [ ] `sacast info` on an Apple TV at school: model, version, status flags (password)
+- [x] `sacast list` shows what each receiver announces it asks: `pin` or `password` (TXT `pw`, `pin`, status flags 0x8 and 0x80). At school the Apple TVs announce `pin=1` and flags `0xc`/`0x4c`: the password given at the start of the year is probably this PIN
+- [x] `sacast tray`: icon in the notification area listing the Apple TVs (no cast yet)
+- [ ] `sacast info` on a free Apple TV at school: model, version, status flags; check that the PIN is the school password
 - [ ] PIN pairing: SRP-6a with a PIN shown on the receiver, then an Ed25519 / X25519 verify step; keep the keys per receiver
 - [ ] Access modes an Apple TV can be set to, by hand or by device management (AirPlay Security payload): first-time passcode, passcode each time, or a known password shared by all the devices (the school's case: the password is known, it stays out of the repo). Find how each one shows in `/info` or the mDNS record, and which step takes the password (hypothesis: the pairing step, in place of the PIN). Ask for it in the menu and with `--password`
 - [ ] "Same Wi-Fi network only" access: check that it does not block a wired PC

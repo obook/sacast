@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=sacast
+GenericName=Cast to an Apple TV
+Comment=Cast the screen to an Apple TV from the notification area
+Exec=/usr/bin/sacast tray
+Icon=sacast
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=cast;screen;appletv;airplay;tv;

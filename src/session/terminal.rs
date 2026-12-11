@@ -16,8 +16,6 @@ use anyhow::bail;
 
 use crate::device::{discovery, CastDevice};
 
-// mdns-sd asks at 0, 1, 3 and 7 s; a slow network answers in up to 5 s, so the 7 s query needs 12 s.
-const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(12);
 pub const SEARCHING: &str = "Searching for receivers, please wait...";
 const STDERR: i32 = 2;
 
@@ -91,9 +89,9 @@ pub fn spin<T>(message: &str, f: impl FnOnce() -> T) -> T {
 /// Resolve `--device`, or let the user pick one from the devices found.
 pub fn pick_device(query: Option<&str>) -> anyhow::Result<CastDevice> {
     if let Some(query) = query {
-        return spin(&format!("Looking for {query}..."), || discovery::find(query, DISCOVERY_TIMEOUT));
+        return spin(&format!("Looking for {query}..."), || discovery::find(query, discovery::SCAN_TIMEOUT));
     }
-    let mut devices = spin(SEARCHING, || discovery::discover(DISCOVERY_TIMEOUT))?;
+    let mut devices = spin(SEARCHING, || discovery::discover(discovery::SCAN_TIMEOUT))?;
     if devices.is_empty() {
         bail!("{}", discovery::NONE_FOUND);
     }

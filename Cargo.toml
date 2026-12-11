@@ -16,6 +16,8 @@ ashpd = { version = "0.13.13", default-features = false, features = ["tokio", "s
 clap = { version = "4.6.7", features = ["derive"] }
 ctrlc = { version = "3.5.2", features = ["termination"] }
 gstreamer = "0.25.4"
+# The icon in the desktop's notification area (src/tray/); zbus is already pulled by ashpd.
+ksni = { version = "0.3.7", features = ["blocking"] }
 # Already pulled by other crates: dup2, to send what libraries print on stderr to the log
 # while the menu owns the terminal.
 libc = "0.2.190"
@@ -35,9 +37,13 @@ tempfile = "3.27.0"
 maintainer = "Olivier Booklage <olivier.booklage@ac-bordeaux.fr>"
 section = "video"
 depends = "$auto, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-pipewire, xdg-desktop-portal"
-recommends = "pipewire-pulse"
+# kdialog: the tray's notifications.
+recommends = "pipewire-pulse, kdialog"
 extended-description = "sacast casts the screen and sound of a Wayland desktop to a screen mirroring receiver."
 assets = [
     ["target/release/sacast", "usr/bin/", "755"],
     ["README.md", "usr/share/doc/sacast/", "644"],
+    ["media/icon.svg", "usr/share/icons/hicolor/scalable/apps/sacast.svg", "644"],
+    # The tray: in the application menu only, not started with the session.
+    ["packaging/sacast-tray.desktop", "usr/share/applications/", "644"],
 ]

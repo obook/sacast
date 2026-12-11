@@ -21,7 +21,7 @@ pub enum Command {
     /// List the receivers on the local network.
     List {
         /// Discovery duration in seconds.
-        #[arg(long, default_value_t = 12)]
+        #[arg(long, default_value_t = 30)]
         timeout: u64,
     },
     /// Show what a receiver says about itself: model, version, screen, access it asks for.
@@ -33,6 +33,8 @@ pub enum Command {
         #[arg(long)]
         raw: bool,
     },
+    /// Stay in the desktop's notification area: the receivers found, listed in its menu.
+    Tray,
     /// Cast the screen to a receiver.
     Cast {
         /// Receiver name or id. Without it, choose from a list.
