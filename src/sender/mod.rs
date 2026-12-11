@@ -7,7 +7,7 @@
 //! Date: October 2026
 //! Licence: MIT
 
-use std::net::{SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use crate::capture::{Capture, ScreenCast};
 use crate::menu::{Settings, Status};
 use crate::session::Out;
 
+pub mod clock;
 pub mod info;
 pub mod mirror;
 pub mod pair;
@@ -62,11 +63,11 @@ pub fn cast(receiver: SocketAddr, name: &str, s: &Settings, screen: &ScreenCast,
     Ok(())
 }
 
-/// What a cast keeps open: the RTSP connection (closing it ends the session), the timing socket
-/// and the video stream, and when the last feedback went.
+/// What a cast keeps open: the RTSP connection (closing it ends the session), the clock
+/// answering the receiver, the video stream, and when the last feedback went.
 struct Session {
     rtsp: rtsp::Rtsp,
-    _timing: UdpSocket,
+    _clock: clock::Clock,
     mirror: mirror::Mirror,
     feedback: Instant,
 }
@@ -76,10 +77,9 @@ fn start(receiver: SocketAddr, size: (u32, u32)) -> anyhow::Result<Session> {
     let (info, _) = info::fetch(&mut rtsp)?;
     tracing::info!(%receiver, ?info, access = ?info.access(), "receiver info");
     let secret = pair::pair(&mut rtsp)?;
-    // shortcut: the receiver's clock requests go unanswered; answer them for audio sync.
-    let timing = UdpSocket::bind(("0.0.0.0", 0))?;
-    let stream = setup::start(&mut rtsp, &secret, timing.local_addr()?.port())?;
+    let clock = clock::Clock::start()?;
+    let stream = setup::start(&mut rtsp, &secret, clock.port)?;
     let mirror = mirror::Mirror::connect(receiver.ip(), &stream, size)?;
     tracing::info!(%receiver, port = stream.port, "mirror stream open");
-    Ok(Session { rtsp, _timing: timing, mirror, feedback: Instant::now() })
+    Ok(Session { rtsp, _clock: clock, mirror, feedback: Instant::now() })
 }
