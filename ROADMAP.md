@@ -10,6 +10,7 @@ Done:
 - [x] Find receivers with mDNS (name, id, model)
 - [x] Stub sender: runs the capture and drops the frames, so the menu's stats work without a receiver
 - [x] Local test receiver: UxPlay (`uxplay -n Test -p`), open access
+- [x] Test receiver without FairPlay: UxPlay built from source with a local patch that takes a 16-byte `ekey` as the AES key in clear (a real `ekey` is 72 bytes). The video and the rest of the session can be written before FairPlay. The patch stays out of this repo, UxPlay being GPL-3. Checked: both `SETUP` steps answer 200 and open the video port
 - [x] Read the receiver's info (`GET /info`): `sacast info`, and logged at each cast. Checked on UxPlay
 - [x] When a receiver announces several addresses, pick the one on the PC's network (UxPlay also announced the Docker bridge address)
 - [x] Probe of `COL-A14`, an open Android receiver that announces `AppleTV3,2` (`rmodel` says `AndroidTV3,2`, MAC all zeros): `OPTIONS` gets an HTTP/1.1 `200` with no method list, and the first FairPlay request (`POST /fp-setup`, 16 bytes) gets a valid 142-byte `FPLY` reply, with no pairing before. It speaks FairPlay
@@ -40,10 +41,11 @@ Read from UxPlay's receiver code (December 2026), as a guide for the sender. UxP
 
 Requests of a legacy mirroring session, on one connection: `GET /info`, `POST /pair-setup` (32 bytes, the sender's Ed25519 key; with a PIN, `/pair-pin-start` then `/pair-setup-pin` in three steps), `POST /pair-verify` twice (X25519 and Ed25519 keys, then a signature), `POST /fp-setup` twice, `SETUP` (`ekey`, `eiv`, timing), `SETUP` (`streams`), `RECORD`, then `POST /feedback` about every second, and `TEARDOWN`.
 
-- Video key: `SHA512("AirPlayStreamKey" + streamConnectionID + key)`, `SHA512("AirPlayStreamIV" + streamConnectionID + key)`, first 16 bytes of each, where `key` comes from the FairPlay step (and, to check, hashed with the X25519 secret from pair-verify). The keystream runs on across the packets; SPS/PPS packets are not encrypted and do not move it.
+- Video key: `SHA512("AirPlayStreamKey" + streamConnectionID + key)`, `SHA512("AirPlayStreamIV" + streamConnectionID + key)`, first 16 bytes of each, with `streamConnectionID` written in decimal. `key` is the 16-byte key from the FairPlay step; after a pair-verify, both sides replace it with the first 16 bytes of `SHA512(key + X25519 secret)`. The keystream runs on across the packets; SPS/PPS packets are not encrypted and do not move it.
 - Each video packet on the mirror TCP port has a 128-byte header: payload size (4), type (1: 0 frame, 1 SPS/PPS, 2 heartbeat, 5 report), flags (1), option (2), timestamp (8), then zeros. The first frame must carry the timestamp of the SPS/PPS packet. NAL units are length-prefixed.
 - Audio: `ct` 2 is ALAC (352 samples a frame), 8 is AAC-ELD (480), at 44.1 kHz, in RTP over UDP with a control port for sync and resend requests.
-- Not clear from the code, to check on a receiver: the order of the two `SETUP` steps, the endianness of the header fields, and the exact use of the X25519 secret.
+- The `SETUP` with `ekey` and `eiv` comes first: it creates the session state the `streams` step needs.
+- Not clear from the code, to check on a receiver: the endianness of the header fields, and the exact use of the X25519 secret.
 
 ## Menu
 
