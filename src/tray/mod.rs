@@ -100,7 +100,7 @@ impl ksni::Tray for Tray {
             .map(|device| {
                 let device = device.clone();
                 StandardItem {
-                    label: format!("{}{}", label(&device.name), access(&device).map_or(String::new(), |a| format!(" ({a})"))),
+                    label: format!("{}{}", label(&device.name), if device.code { " (code)" } else { "" }),
                     icon_data: ICON_DEVICE.to_vec(),
                     activate: Box::new(move |t: &mut Self| t.send(Action::Choose(device.clone()))),
                     ..Default::default()
@@ -122,16 +122,6 @@ impl ksni::Tray for Tray {
 /// A menu label shows `text` as is: an underscore alone marks the access key.
 fn label(text: &str) -> String {
     text.replace('_', "__")
-}
-
-/// What the receiver asks before a cast, from its announcement. At school, the password given
-/// at the start of the year is the PIN.
-pub fn access(device: &CastDevice) -> Option<&'static str> {
-    match (device.password, device.pin) {
-        (true, _) => Some("password"),
-        (_, true) => Some("PIN"),
-        _ => None,
-    }
 }
 
 /// Show `text` as a desktop notification for a few seconds, without waiting for it.
@@ -188,19 +178,18 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut tray = Tray::new(tx);
         assert_eq!(labels(&tray), ["Searching for Apple TVs...", "Search again", "Terminal menu", "Quit"]);
-        let device = |name: &str, password, pin| CastDevice {
+        let device = |name: &str, code| CastDevice {
             id: name.into(),
             name: name.into(),
             model: "AppleTV3,2".into(),
             ip: [10, 0, 0, 7].into(),
             port: 7000,
-            password,
-            pin,
+            code,
         };
-        tray.view.devices = vec![device("COL_A22", false, true), device("LYC-F11", false, false), device("PROF", true, true)];
+        tray.view.devices = vec![device("COL_A22", true), device("LYC-F11", false)];
         assert_eq!(
             labels(&tray),
-            ["COL__A22 (PIN)", "LYC-F11", "PROF (password)", "Search again", "Terminal menu", "Quit"]
+            ["COL__A22 (code)", "LYC-F11", "Search again", "Terminal menu", "Quit"]
         );
     }
 }

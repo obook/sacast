@@ -48,7 +48,7 @@ pub fn run_tray() -> anyhow::Result<()> {
                     device.name,
                     device.model,
                     device.ip,
-                    tray::access(&device).map_or("Asks nothing".to_string(), |a| format!("Asks a {a}"))
+                    if device.code { "Asks a code" } else { "Asks nothing" }
                 )),
                 Action::Rescan => menu.scan(),
                 Action::TerminalMenu => terminal_menu(),

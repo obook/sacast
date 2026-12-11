@@ -15,7 +15,7 @@ Done:
 
 To do, in order:
 
-- [x] `sacast list` shows what each receiver announces it asks: `pin` or `password` (TXT `pw`, `pin`, status flags 0x8 and 0x80). At school the Apple TVs announce `pin=1` and flags `0xc`/`0x4c`: the password given at the start of the year is probably this PIN
+- [x] `sacast list` shows `code` when a receiver announces it asks a PIN or a password (TXT `pw`, `pin`, status flags 0x8 and 0x80). At school the Apple TVs announce `pin=1` and flags `0xc`/`0x4c`: the password given at the start of the year is probably this PIN
 - [x] `sacast tray`: icon in the notification area listing the Apple TVs (no cast yet)
 - [ ] `sacast info` on a free Apple TV at school: model, version, status flags; check that the PIN is the school password
 - [ ] PIN pairing: SRP-6a with a PIN shown on the receiver, then an Ed25519 / X25519 verify step; keep the keys per receiver
