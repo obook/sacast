@@ -21,6 +21,7 @@ use crate::menu::{Settings, Status};
 use crate::session::Out;
 
 pub mod clock;
+pub mod hap;
 pub mod info;
 pub mod mirror;
 pub mod pair;

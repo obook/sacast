@@ -1,5 +1,5 @@
 //! cli.rs
-//! Command line options (clap): the commands list and cast, and the stream settings.
+//! Command line options (clap): the commands list, info, pair, tray and cast, and the stream settings.
 //! The menu starts from these values.
 //!
 //! Author: O. Booklage
@@ -32,6 +32,12 @@ pub enum Command {
         /// Print the whole answer, as XML.
         #[arg(long)]
         raw: bool,
+    },
+    /// Pair with a receiver that shows a PIN on its screen (HomeKit pairing), once.
+    Pair {
+        /// Receiver name or id. Without it, choose from a list.
+        #[arg(long)]
+        device: Option<String>,
     },
     /// Stay in the desktop's notification area: the receivers found, listed in its menu.
     Tray,

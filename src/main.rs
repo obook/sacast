@@ -71,7 +71,13 @@ fn main() -> anyhow::Result<()> {
             let (info, plist) = sender::info::fetch(&mut rtsp)?;
             println!("{info}");
             // Shows which step an access code blocks, on a receiver that asks one.
-            match sender::pair::pair(&mut rtsp) {
+            // HomeKit if we paired with it (sacast pair), else legacy pairing.
+            let paired = if sender::hap::is_paired(&device.id) {
+                sender::hap::pair_verify(&mut rtsp, &device.id).map(|_| ())
+            } else {
+                sender::pair::pair(&mut rtsp).map(|_| ())
+            };
+            match paired {
                 Ok(_) => println!("pairing\tok"),
                 Err(e) => println!("pairing\t{e:#}"),
             }
@@ -79,6 +85,21 @@ fn main() -> anyhow::Result<()> {
                 plist.to_writer_xml(std::io::stdout())?;
                 println!();
             }
+            Ok(())
+        }
+        Command::Pair { device } => {
+            let device = pick_device(device.as_deref())?;
+            let address = std::net::SocketAddr::from((device.ip, device.port));
+            sender::hap::pair_setup(&mut sender::rtsp::Rtsp::connect(address)?, &device.id, || {
+                print!("PIN shown on {}: ", device.name);
+                std::io::stdout().flush()?;
+                let mut pin = String::new();
+                std::io::stdin().read_line(&mut pin)?;
+                Ok(pin)
+            })?;
+            // A new connection, as a cast will open: the saved keys must be enough.
+            sender::hap::pair_verify(&mut sender::rtsp::Rtsp::connect(address)?, &device.id)?;
+            println!("paired with {}", device.name);
             Ok(())
         }
         Command::Cast { device, audio_delay, stream } => {
