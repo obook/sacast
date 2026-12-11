@@ -27,10 +27,10 @@ pub struct CastDevice {
     pub model: String,
     pub ip: Ipv4Addr,
     pub port: u16,
-    /// The announcement says a password is asked (TXT `pw`, or the PasswordRequired status flag).
-    pub password: bool,
-    /// The announcement says a PIN is asked (TXT `pin`, or the PINRequired status flag).
-    pub pin: bool,
+    /// The announcement says a PIN or a password is asked (TXT `pw` or `pin`, or the status flags
+    /// PINRequired and PasswordRequired). At school, the password given at the start of the year
+    /// is probably this PIN: one label until `sacast info` tells them apart.
+    pub code: bool,
 }
 
 impl CastDevice {
@@ -51,8 +51,8 @@ impl CastDevice {
         let yes = |key: &str| txt(key).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         // Status flags, a hex number like "0x4c": bit 3 is PINRequired, bit 7 PasswordRequired.
         let flags = txt("flags").and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
-        let (password, pin) = (yes("pw") || flags & 0x80 != 0, yes("pin") || flags & 0x8 != 0);
-        Some(Self { id, name, model, ip, port, password, pin })
+        let code = yes("pw") || yes("pin") || flags & (0x8 | 0x80) != 0;
+        Some(Self { id, name, model, ip, port, code })
     }
 }
 
@@ -153,8 +153,7 @@ mod tests {
             model: "Receiver".into(),
             ip: Ipv4Addr::LOCALHOST,
             port: 7000,
-            password: false,
-            pin: false,
+            code: false,
         };
         assert!(is_named(&device, "télé salle 12"));
         assert!(is_named(&device, "AA:BB:CC:DD:EE:FF"));
@@ -171,15 +170,15 @@ mod tests {
         let bare = CastDevice::from_txt(|_| None, None, Some(Ipv4Addr::new(10, 0, 0, 8)), 7000).unwrap();
         assert_eq!((bare.name.as_str(), bare.id.as_str(), bare.model.as_str()), ("10.0.0.8", "10.0.0.8:7000", "Receiver"));
         assert!(CastDevice::from_txt(|_| None, None, None, 7000).is_none());
-        assert!(!device.password && !device.pin && !bare.password && !bare.pin);
-        // (key, value, password asked, PIN asked); 0xc and 0x4c are what the school's Apple TVs announce.
-        let cases = [("pw", "true", true, false), ("pw", "false", false, false), ("pin", "1", false, true), ("flags", "0x4", false, false)]
+        assert!(!device.code && !bare.code);
+        // 0xc and 0x4c are what the school's Apple TVs announce.
+        let cases = [("pw", "true", true), ("pw", "false", false), ("pin", "1", true), ("flags", "0x4", false)]
             .into_iter()
-            .chain([("flags", "0xc", false, true), ("flags", "0x4c", false, true), ("flags", "0x84", true, false), ("flags", "zz", false, false)]);
-        for (key, value, password, pin) in cases {
+            .chain([("flags", "0xc", true), ("flags", "0x4c", true), ("flags", "0x84", true), ("flags", "zz", false)]);
+        for (key, value, code) in cases {
             let txt = |k: &str| (k == key).then(|| value.to_string());
             let device = CastDevice::from_txt(txt, None, Some(Ipv4Addr::LOCALHOST), 7000).unwrap();
-            assert_eq!((device.password, device.pin), (password, pin), "{key}={value}");
+            assert_eq!(device.code, code, "{key}={value}");
         }
     }
 

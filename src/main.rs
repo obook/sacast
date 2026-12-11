@@ -61,7 +61,7 @@ fn main() -> anyhow::Result<()> {
                 bail!("{}", device::discovery::NONE_FOUND);
             }
             for d in devices {
-                println!("{}\t{}:{}\t{}\t{}\t{}", d.name, d.ip, d.port, d.model, d.id, if d.password { "password" } else if d.pin { "pin" } else { "-" });
+                println!("{}\t{}:{}\t{}\t{}\t{}", d.name, d.ip, d.port, d.model, d.id, if d.code { "code" } else { "-" });
             }
             Ok(())
         }
