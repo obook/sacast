@@ -14,6 +14,7 @@ Done:
 - [x] Read the receiver's info (`GET /info`): `sacast info`, and logged at each cast. Checked on UxPlay
 - [x] When a receiver announces several addresses, pick the one on the PC's network (UxPlay also announced the Docker bridge address)
 - [x] Probe of `COL-A14`, an open Android receiver that announces `AppleTV3,2` (`rmodel` says `AndroidTV3,2`, MAC all zeros): `OPTIONS` gets an HTTP/1.1 `200` with no method list, and the first FairPlay request (`POST /fp-setup`, 16 bytes) gets a valid 142-byte `FPLY` reply, with no pairing before. It speaks FairPlay
+- [x] Probe of a Samsung S85F TV at home (`77" OLED`), with Apple's AirPlay SDK 3.6: flag 0x200 (one-time pairing), legacy `/pair-setup` answered 403. Its features say HomeKit pairing (bits 46, 48), CoreUtils encryption (38), PTP (41), and neither FairPlay (14) nor legacy pairing (27): its streams are keyed by pairing alone. It is the test receiver for the HomeKit path
 - [x] Pairing without PIN: `/pair-setup` swaps Ed25519 keys, `/pair-verify` agrees an X25519 secret and checks both signatures. Checked on UxPlay, which verifies ours. `sacast info` tries it and prints `pairing ok` or the step that failed: at school, it shows which step a password blocks
 
 To do, in order:
@@ -28,7 +29,8 @@ To do, in order:
 - [ ] Legacy key exchange (FairPlay), needed: `COL-A14` answers its first step. UxPlay is a receiver, so it only decrypts: it replays four canned 142-byte phase 1 answers, echoes 20 bytes of the 164-byte phase 2 message, and `playfair_decrypt` turns the 72-byte `ekey` into the AES key. A sender must build the phase 2 message and encrypt `ekey`, and no code here does that. UxPlay's `playfair` is GPL-3 and sacast is MIT: read it, do not copy it. Main risk: no public specification of the sender side
 - [x] Session setup for the video: `SETUP` with `ekey` and `eiv` (a binary plist), then `SETUP` with the type 110 mirror stream and its `streamConnectionID`, then `RECORD`, then `POST /feedback` every 2 s. The type 96 audio stream comes with the sound
 - [x] Video: H.264 frames over TCP, AES-128-CTR, with the packet layout in "What UxPlay shows". Checked on the patched UxPlay: it shows the PC's screen, 30 frames a second, for 40 s without a cut. No clock sync yet: UxPlay plays the frames as they come
-- [ ] Clock sync for audio and video
+- [x] Clock sync, NTP: the cast answers the receiver's requests on the timing port, with the clock of the frames' timestamps. Checked on UxPlay: offset 0.1 ms, 1 to 2 ms from capture to display
+- [ ] Clock sync, PTP: what AirPlay 2 receivers use (features bit 41), such as the Samsung TV below
 - [ ] Sound: AAC-ELD or ALAC over RTP
 - [ ] Reconnect after a loss; report reconnections and network drops to the menu
 - [ ] PIN entry in the menu and on the command line

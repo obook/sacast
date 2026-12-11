@@ -12,11 +12,12 @@
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use aes::cipher::{KeyIvInit, StreamCipher};
 use anyhow::Context;
 
+use super::clock;
 use super::pair::Aes128Ctr;
 use super::setup::Stream;
 
@@ -42,7 +43,7 @@ impl Mirror {
 
     /// Send one access unit, as the encoder gives it (Annex B: start codes between NAL units).
     pub fn send(&mut self, access_unit: &[u8]) -> anyhow::Result<()> {
-        let time = now();
+        let time = clock::now();
         let packets = packets(access_unit, time, self.size, &mut self.cipher);
         for packet in packets {
             self.socket.write_all(&packet)?;
@@ -122,12 +123,6 @@ fn nal_units(stream: &[u8]) -> Vec<&[u8]> {
         })
         .filter(|u| !u.is_empty())
         .collect()
-}
-
-/// Wall clock as Q32.32 seconds since 1970.
-fn now() -> u64 {
-    let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    (t.as_secs() << 32) | ((u64::from(t.subsec_nanos()) << 32) / 1_000_000_000)
 }
 
 #[cfg(test)]
